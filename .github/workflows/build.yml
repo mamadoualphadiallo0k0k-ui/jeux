@@ -1,0 +1,56 @@
+name: Compiler APK et EXE
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    env:
+      V: 4.3-stable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Installer Godot et preparer Android
+        run: |
+          set -e
+          if [ -f GUINEE_SIMULATOR.zip ]; then unzip -o GUINEE_SIMULATOR.zip; fi
+          base=https://github.com/godotengine/godot/releases/download/$V
+          wget -q $base/Godot_v${V}_linux.x86_64.zip $base/Godot_v${V}_export_templates.tpz
+          unzip -q Godot_v${V}_linux.x86_64.zip
+          mv Godot_v${V}_linux.x86_64 $RUNNER_TEMP/godot
+          T=$HOME/.local/share/godot/export_templates/4.3.stable
+          mkdir -p $T $HOME/.config/godot
+          unzip -q -j Godot_v${V}_export_templates.tpz -d $T
+          rm Godot_v*
+          keytool -genkeypair -keyalg RSA -alias androiddebugkey -keypass android -storepass android -keystore $HOME/debug.keystore -dname CN=Android -validity 9999
+          cat > $HOME/.config/godot/editor_settings-4.3.tres <<CFG
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/debug_keystore = "$HOME/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          CFG
+      - name: Verifier les scripts
+        run: |
+          $RUNNER_TEMP/godot --headless --import
+          $RUNNER_TEMP/godot --headless --fixed-fps 30 --quit-after 450 2>&1 | tee test.log
+          ! grep -E "SCRIPT ERROR|Parse Error" test.log
+      - name: Compiler
+        run: |
+          mkdir -p build
+          $RUNNER_TEMP/godot --headless --export-debug "Android" build/GUINEE_SIMULATOR.apk
+          $RUNNER_TEMP/godot --headless --export-release "Windows" build/GUINEE_SIMULATOR.exe
+          test -s build/GUINEE_SIMULATOR.apk
+          test -s build/GUINEE_SIMULATOR.exe
+      - name: Publier les fichiers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ github.run_number }}" build/GUINEE_SIMULATOR.apk build/GUINEE_SIMULATOR.exe --title "Version ${{ github.run_number }}"
